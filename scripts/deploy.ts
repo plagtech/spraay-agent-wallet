@@ -1,93 +1,42 @@
-/**
- * Spraay Agent Wallet — Deployment Script
- * 
- * Deploys the SpraayWalletFactory to Base.
- * The factory automatically deploys the implementation contract
- * in its constructor.
- * 
- * Usage:
- *   npx hardhat run scripts/deploy.ts --network base-sepolia
- *   npx hardhat run scripts/deploy.ts --network base
- */
-
 import { ethers } from 'hardhat';
 
 async function main() {
   const [deployer] = await ethers.getSigners();
-  
-  console.log('═══════════════════════════════════════════');
-  console.log('  💧 Spraay Agent Wallet — Deployment');
-  console.log('═══════════════════════════════════════════');
-  console.log(`  Deployer:  ${deployer.address}`);
-  console.log(`  Network:   ${(await ethers.provider.getNetwork()).name}`);
-  console.log(`  Chain ID:  ${(await ethers.provider.getNetwork()).chainId}`);
-  console.log(`  Balance:   ${ethers.formatEther(await ethers.provider.getBalance(deployer.address))} ETH`);
-  console.log('═══════════════════════════════════════════');
+  const nonce = await ethers.provider.getTransactionCount(deployer.address, 'pending');
+  console.log('Deployer:', deployer.address);
+  console.log('Nonce (pending):', nonce);
+  console.log('Balance:', ethers.formatEther(await ethers.provider.getBalance(deployer.address)));
 
-  // Deploy the factory (which deploys the implementation in its constructor)
-  console.log('\n📦 Deploying SpraayWalletFactory...');
+  console.log('\n1. Deploying implementation...');
+  const Impl = await ethers.getContractFactory('SpraayAgentWallet');
+  const impl = await Impl.deploy({ nonce: nonce });
+  await impl.waitForDeployment();
+  const implAddr = await impl.getAddress();
+  console.log('   Implementation:', implAddr);
+
+  console.log('\n2. Deploying factory...');
   const Factory = await ethers.getContractFactory('SpraayWalletFactory');
-  const factory = await Factory.deploy();
+  const factory = await Factory.deploy(implAddr, { nonce: nonce + 1 });
   await factory.waitForDeployment();
-  
-  const factoryAddress = await factory.getAddress();
-  console.log(`  ✅ Factory deployed:        ${factoryAddress}`);
+  const factoryAddr = await factory.getAddress();
+  console.log('   Factory:', factoryAddr);
 
-  // Get the implementation address
-  const implAddress = await factory.walletImplementation();
-  console.log(`  ✅ Implementation deployed: ${implAddress}`);
+  console.log('\n3. Creating demo wallet...');
+  const salt = ethers.keccak256(ethers.toUtf8Bytes('demo-1'));
+  const tx = await factory.createWallet(deployer.address, 'demo-001', 'eliza', salt, { nonce: nonce + 2 });
+  await tx.wait();
+  console.log('   Tx:', tx.hash);
 
-  // Verify the factory is working by checking total wallets
   const total = await factory.totalWallets();
-  console.log(`  ✅ Total wallets:           ${total}`);
+  console.log('   Total wallets:', total.toString());
 
-  // Test: Create a demo wallet
-  console.log('\n🧪 Creating demo agent wallet...');
-  const salt = ethers.keccak256(ethers.toUtf8Bytes('spraay-demo-agent'));
-  const tx = await factory.createWallet(
-    deployer.address,
-    'demo-agent-001',
-    'custom',
-    salt
-  );
-  const receipt = await tx.wait();
-  
-  // Parse the event
-  const event = receipt.logs.find((log: any) => {
-    try {
-      const parsed = factory.interface.parseLog(log);
-      return parsed?.name === 'WalletCreated';
-    } catch { return false; }
-  });
-  
-  if (event) {
-    const parsed = factory.interface.parseLog(event);
-    const walletAddr = parsed!.args[0];
-    console.log(`  ✅ Demo wallet created:     ${walletAddr}`);
-    console.log(`  ✅ Is Spraay wallet:        ${await factory.isSpraayWallet(walletAddr)}`);
-  }
+  const w0 = await factory.walletAt(0);
+  console.log('   Wallet #0:', w0);
 
-  const totalAfter = await factory.totalWallets();
-  console.log(`  ✅ Total wallets now:       ${totalAfter}`);
-
-  console.log('\n═══════════════════════════════════════════');
-  console.log('  DEPLOYMENT COMPLETE');
-  console.log('═══════════════════════════════════════════');
-  console.log(`  Factory:        ${factoryAddress}`);
-  console.log(`  Implementation: ${implAddress}`);
-  console.log('');
-  console.log('  Next steps:');
-  console.log('  1. Verify on Basescan:');
-  console.log(`     npx hardhat verify --network base ${factoryAddress}`);
-  console.log('  2. Set FACTORY_ADDRESS in your .env');
-  console.log('  3. Add wallet routes to Spraay gateway');
-  console.log('  4. Run the Supabase schema migration');
-  console.log('═══════════════════════════════════════════');
+  console.log('\n=== DONE ===');
+  console.log('Implementation:', implAddr);
+  console.log('Factory:', factoryAddr);
+  console.log('Demo wallet:', w0);
 }
 
-main()
-  .then(() => process.exit(0))
-  .catch((error) => {
-    console.error(error);
-    process.exit(1);
-  });
+main().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); });
